@@ -1,0 +1,131 @@
+/* Contenedor principal */
+.chat-container {
+    display: flex;
+    height: 100vh;
+    font-family: "Poppins", sans-serif;
+    background-color: #f3f4f6;
+  }
+  
+  /* Sidebar usuarios */
+  .sidebar {
+    width: 250px;
+    border-right: 1px solid #ddd;
+    padding: 20px;
+    background-color: #fff;
+    display: flex;
+    flex-direction: column;
+  }
+  
+  .sidebar h3 {
+    margin-bottom: 15px;
+    color: #7c3aed;
+    text-align: center;
+  }
+  
+  /* Usuarios en lista */
+  .user-item {
+    padding: 8px;
+    margin: 5px 0;
+    background-color: #ede9fe;
+    border-radius: 8px;
+    transition: background 0.2s;
+  }
+  
+  .user-item:hover {
+    background-color: #d8b4fe;
+    cursor: default;
+  }
+  
+  /* Botones */
+  .btn {
+    padding: 10px 15px;
+    border-radius: 12px;
+    color: white;
+    border: none;
+    cursor: pointer;
+    font-weight: bold;
+    transition: 0.2s;
+    margin-top: 15px;
+  }
+  
+  .btn:hover {
+    opacity: 0.9;
+  }
+  
+  .btn-red {
+    background-color: #ef4444;
+  }
+  
+  .btn-purple {
+    background-color: #7c3aed;
+  }
+  
+  /* Área del chat principal */
+  .chat-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+  }
+  
+  /* Contenedor de mensajes */
+  .mensajes {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 10px;
+    padding-right: 10px;
+  }
+  
+  /* Cada mensaje */
+  .mensaje {
+    padding: 10px 15px;
+    border-radius: 12px;
+    max-width: 60%;
+    word-break: break-word;
+    transition: 0.2s;
+  }
+  
+  .mensaje.yo {
+    align-self: flex-end;
+    background-color: #7c3aed;
+    color: white;
+  }
+  
+  .mensaje.otro {
+    align-self: flex-start;
+    background-color: #e5e7eb;
+    color: black;
+  }
+  
+  /* Indicador "está escribiendo" */
+  .typing {
+    font-size: 14px;
+    color: #6b7280;
+    margin-bottom: 10px;
+    font-style: italic;
+  }
+  
+  /* Input y botón enviar */
+  .input-container {
+    display: flex;
+    gap: 10px;
+  }
+  
+  .input-container input[type="text"] {
+    flex: 1;
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid #ddd;
+    font-size: 15px;
+    outline: none;
+    transition: border 0.2s;
+  }
+  
+  .input-container input[type="text"]:focus {
+    border-color: #7c3aed;
+    box-shadow: 0 0 5px rgba(124, 58, 237, 0.5);
+  }
+  

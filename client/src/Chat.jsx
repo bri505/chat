@@ -1,197 +1,159 @@
 import { useState, useEffect, useRef } from "react";
-import { supabase } from "./supabaseClient";
-
-const getColor = (email) => {
-  let hash = 0;
-  for (let i = 0; i < email.length; i++) hash = email.charCodeAt(i) + ((hash << 5) - hash);
-  const color = Math.floor((Math.abs(Math.sin(hash) * 16777215)) % 16777215);
-  return "#" + color.toString(16).padStart(6, "0");
-};
-
-const getAvatar = (email) => email.charAt(0).toUpperCase();
+import { supabaseMessages, supabaseUsers } from "./supabaseClient";
+import "./Chat.css";
 
 export default function Chat({ usuario, setUsuario }) {
   const [mensaje, setMensaje] = useState("");
   const [mensajes, setMensajes] = useState([]);
   const [usuariosOnline, setUsuariosOnline] = useState([]);
-  const [escribiendo, setEscribiendo] = useState(false);
-  const scrollRef = useRef(null);
-  const audioRef = useRef(new Audio("https://www.myinstants.com/media/sounds/notification.mp3"));
-  const notifRef = useRef(null);
+  const [escribiendo, setEscribiendo] = useState([]);
+  const mensajesEndRef = useRef();
 
-  // ===================== Heartbeat y usuarios online =====================
-  const actualizarOnline = async () => {
-    await supabase
-      .from("online_users")
-      .upsert({ id: usuario.id, email: usuario.email, last_seen: new Date() });
+  // ================== Cargar mensajes ==================
+  const cargarMensajes = async () => {
+    const { data, error } = await supabaseMessages
+      .from("mensajes")
+      .select("*")
+      .order("fecha", { ascending: true });
+    if (!error) setMensajes(data);
   };
 
+  // ================== Cargar usuarios online ==================
+  const cargarUsuariosOnline = async () => {
+    const { data, error } = await supabaseUsers.from("online_users").select("*");
+    if (!error) setUsuariosOnline(data.map((u) => u.username));
+  };
+
+  // ================== Efectos iniciales ==================
   useEffect(() => {
-    // Cargar mensajes iniciales
-    const cargarDatos = async () => {
-      const { data } = await supabase.from("mensajes").select("*").order("fecha", { ascending: true });
-      setMensajes(data || []);
+    cargarMensajes();
+    cargarUsuariosOnline();
 
-      const tiempoLimite = new Date(Date.now() - 20000).toISOString();
-      const { data: online } = await supabase
-        .from("online_users")
-        .select("*")
-        .gt("last_seen", tiempoLimite);
-      setUsuariosOnline(online || []);
-    };
-    cargarDatos();
-
-    // Actualizar heartbeat cada 10s
-    actualizarOnline();
-    const intervalHeartbeat = setInterval(actualizarOnline, 10000);
-
-    // Filtrar usuarios offline cada 15s
-    const intervalFiltrar = setInterval(async () => {
-      const tiempoLimite = new Date(Date.now() - 20000).toISOString();
-      const { data } = await supabase
-        .from("online_users")
-        .select("*")
-        .gt("last_seen", tiempoLimite);
-      setUsuariosOnline(data || []);
-    }, 15000);
-
-    return () => {
-      clearInterval(intervalHeartbeat);
-      clearInterval(intervalFiltrar);
-    };
-  }, [usuario.id, usuario.email]);
-
-  // ===================== Realtime =====================
-  useEffect(() => {
-    // Canal Realtime mensajes
-    const canalMensajes = supabase
-      .channel("canal-mensajes")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "mensajes" }, (payload) => {
-        setMensajes((prev) => [...prev, payload.new]);
-        scrollRef.current?.scrollIntoView({ behavior: "smooth" });
-        if (payload.new.email !== usuario.email) audioRef.current.play().catch(() => {});
-      })
+    // Suscripción a nuevos mensajes
+    const mensajesSub = supabaseMessages
+      .channel("mensajes")
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "mensajes" },
+        (payload) => {
+          setMensajes((prev) => [...prev, payload.new]);
+        }
+      )
       .subscribe();
 
-    // Canal Realtime usuarios (nuevos usuarios)
-    const canalUsuarios = supabase
-      .channel("canal-usuarios")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "online_users" }, (payload) => {
-        setUsuariosOnline((prev) => [...prev, payload.new]);
-        showNotif(`${payload.new.email} se ha conectado`);
-      })
+    // Suscripción a cambios en typing
+    const typingSub = supabaseUsers
+      .channel("typing")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "typing" },
+        (payload) => {
+          const data = payload.new || payload.old;
+          if (data.username !== usuario.username) {
+            if (data.escribiendo) {
+              setEscribiendo((prev) => [...new Set([...prev, data.username])]);
+            } else {
+              setEscribiendo((prev) => prev.filter((u) => u !== data.username));
+            }
+          }
+        }
+      )
       .subscribe();
 
     return () => {
-      supabase.removeChannel(canalMensajes);
-      supabase.removeChannel(canalUsuarios);
+      supabaseMessages.removeChannel(mensajesSub);
+      supabaseUsers.removeChannel(typingSub);
     };
-  }, [usuario.email]);
+  }, []);
 
-  // ===================== Notificación flotante =====================
-  const showNotif = (msg) => {
-    if (!notifRef.current) return;
-    notifRef.current.textContent = msg;
-    notifRef.current.style.opacity = 1;
-    setTimeout(() => { notifRef.current.style.opacity = 0; }, 3000);
-  };
-
-  // ===================== Escribiendo =====================
+  // ================== Scroll automático ==================
   useEffect(() => {
-    if (!mensaje) return setEscribiendo(false);
-    setEscribiendo(true);
-    const timeout = setTimeout(() => setEscribiendo(false), 1000);
-    return () => clearTimeout(timeout);
-  }, [mensaje]);
+    mensajesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [mensajes]);
 
-  // ===================== Funciones =====================
-  const enviar = async () => {
-    if (!mensaje) return;
-    await supabase.from("mensajes").insert([
-      { usuario_id: usuario.id, email: usuario.email, mensaje, color: getColor(usuario.email) }
+  // ================== Enviar mensaje ==================
+  const enviarMensaje = async () => {
+    if (!mensaje.trim()) return;
+
+    await supabaseMessages.from("mensajes").insert([
+      { usuario: usuario.username, contenido: mensaje, fecha: new Date() },
     ]);
+
     setMensaje("");
+
+    // Actualizar typing a false
+    await supabaseUsers.from("typing").upsert([
+      { username: usuario.username, escribiendo: false, updated_at: new Date() },
+    ]);
   };
 
-  const logout = async () => {
-    await supabase.auth.signOut();
+  // ================== Cambiar typing ==================
+  const handleTyping = async (e) => {
+    setMensaje(e.target.value);
+
+    await supabaseUsers.from("typing").upsert([
+      { username: usuario.username, escribiendo: e.target.value.length > 0, updated_at: new Date() },
+    ]);
+  };
+
+  // ================== Cerrar sesión ==================
+  const cerrarSesion = async () => {
+    await supabaseUsers.auth.signOut();
     setUsuario(null);
   };
 
-  const limpiarChat = async () => {
-    if (!window.confirm("¿Seguro que quieres limpiar todo el chat?")) return;
-    await supabase.from("mensajes").delete().neq("id", 0);
-    setMensajes([]);
-  };
-
-  // ===================== Render =====================
   return (
-    <div style={{ display: "flex", height: "100vh", fontFamily: "'Segoe UI', sans-serif" }}>
-
-      {/* Lateral usuarios online */}
-      <div style={{ width: "200px", background: "#333", color: "white", padding: "10px", display: "flex", flexDirection: "column", gap: "10px" }}>
-        <h3>Online</h3>
-        {usuariosOnline.map(u => (
-          <div key={u.id} style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <div style={{ width: "25px", height: "25px", borderRadius: "50%", backgroundColor: getColor(u.email), textAlign: "center", lineHeight: "25px", fontWeight: "bold" }}>
-              {getAvatar(u.email)}
-            </div>
-            <span>{u.email}</span>
+    <div className="chat-container">
+      {/* Sidebar */}
+      <div className="sidebar">
+        <h3>Usuarios Online</h3>
+        {usuariosOnline.map((u) => (
+          <div key={u} className="user-item">
+            {u === usuario.username ? <strong>{u} (Tú)</strong> : u}
           </div>
         ))}
+        <button onClick={cerrarSesion} className="btn btn-red">
+          Cerrar sesión
+        </button>
       </div>
 
       {/* Chat principal */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-        {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#4CAF50", color: "white", padding: "15px 20px", fontWeight: "bold", fontSize: "1.3rem" }}>
-          <span>💬 Chat en Tiempo Real</span>
-          <div>
-            <button onClick={limpiarChat} style={{ marginRight: "10px", background: "#f0ad4e", border: "none", padding: "8px 15px", borderRadius: "8px", color: "white", cursor: "pointer", fontWeight: "bold" }}>Limpiar</button>
-            <button onClick={logout} style={{ background: "#ff6b81", border: "none", padding: "8px 15px", borderRadius: "8px", color: "white", cursor: "pointer", fontWeight: "bold" }}>Logout</button>
-          </div>
+      <div className="chat-main">
+        <div className="mensajes">
+          {mensajes.map((m) => {
+            const esYo = m.usuario === usuario.username;
+            return (
+              <div
+                key={m.id}
+                className={`mensaje ${esYo ? "yo" : "otro"}`}
+              >
+                {!esYo && <strong>{m.usuario}: </strong>}
+                {m.contenido}
+              </div>
+            );
+          })}
+          <div ref={mensajesEndRef}></div>
         </div>
 
-        {/* Mensajes */}
-        <div style={{ flex: 1, padding: "20px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "15px", background: "#f5f5f5" }}>
-          {mensajes.map((m) => (
-            <div key={m.id} style={{ display: "flex", flexDirection: m.email === usuario.email ? "row-reverse" : "row", alignItems: "flex-end", gap: "10px", marginBottom: "10px" }}>
-              <div style={{ width: "40px", height: "40px", borderRadius: "50%", backgroundColor: m.color, display: "flex", alignItems: "center", justifyContent: "center", color: "white", fontWeight: "bold", fontSize: "1.2rem" }}>
-                {getAvatar(m.email)}
-              </div>
-              <div style={{ backgroundColor: m.color, color: "white", padding: "12px 18px", borderRadius: "20px", maxWidth: "70%" }}>
-                {m.mensaje}
-                <div style={{ fontSize: "0.65rem", opacity: 0.7, marginTop: "5px", textAlign: "right" }}>
-                  {new Date(m.fecha).toLocaleTimeString()}
-                </div>
-              </div>
-            </div>
-          ))}
-          <div ref={scrollRef}></div>
-        </div>
+        {escribiendo.length > 0 && (
+          <p className="typing">
+            {escribiendo.join(", ")} {escribiendo.length === 1 ? "está" : "están"} escribiendo...
+          </p>
+        )}
 
-        {escribiendo && <div style={{ textAlign: "left", padding: "5px 20px", color: "#555", fontStyle: "italic" }}>✍️ {usuario.email} está escribiendo...</div>}
-
-        {/* Input */}
-        <div style={{ display: "flex", padding: "15px", gap: "10px", background: "#eee" }}>
+        <div className="input-container">
           <input
-            placeholder="Escribe un mensaje... 😄"
+            type="text"
             value={mensaje}
-            onChange={(e) => setMensaje(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && enviar()}
-            style={{ flex: 1, padding: "12px 15px", borderRadius: "15px", border: "1px solid #ccc", fontSize: "1rem" }}
+            onChange={handleTyping}
+            placeholder="Escribe un mensaje..."
+            onKeyDown={(e) => e.key === "Enter" && enviarMensaje()}
           />
-          <button onClick={enviar} style={{ padding: "12px 25px", borderRadius: "15px", border: "none", background: "#ff6b81", color: "white", fontWeight: "bold", fontSize: "1rem", cursor: "pointer" }}>
+          <button onClick={enviarMensaje} className="btn btn-purple">
             Enviar
           </button>
         </div>
       </div>
-
-      {/* Notificación flotante */}
-      <div ref={notifRef} style={{
-        position: "fixed", top: "20px", right: "20px", background: "#4CAF50", color: "white",
-        padding: "10px 20px", borderRadius: "10px", opacity: 0, transition: "opacity 0.5s"
-      }}></div>
     </div>
   );
 }
